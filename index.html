@@ -362,6 +362,19 @@
             <span>Abrir WhatsApp de Aidaliz Nails Art</span>
           </a>
 
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-client-ics" type="button"
+              class="py-2.5 px-3 rounded-2xl bg-white border border-blush hover:border-roseDark text-charcoal font-semibold text-xs transition flex items-center justify-center gap-1.5 shadow-2xs">
+              <i data-lucide="bell-ring" class="w-3.5 h-3.5 text-roseDark"></i>
+              <span>Alarma 24h y 5h</span>
+            </button>
+            <a id="btn-client-gcal" href="#" target="_blank" rel="noopener noreferrer"
+              class="py-2.5 px-3 rounded-2xl bg-white border border-blush hover:border-roseDark text-charcoal font-semibold text-xs transition flex items-center justify-center gap-1.5 shadow-2xs">
+              <i data-lucide="calendar-plus" class="w-3.5 h-3.5 text-roseDark"></i>
+              <span>Google Calendar</span>
+            </a>
+          </div>
+
           <button type="button" onclick="resetBookingFlow()"
             class="w-full py-3 px-5 rounded-2xl bg-nude hover:bg-blush/60 text-charcoal font-semibold text-xs transition">
             Agendar otra cita
@@ -968,6 +981,147 @@
       return `${dateStr}_${sanitizedTime}`;
     }
 
+    function normalizeWhatsAppPhone(rawPhone) {
+      let clean = (rawPhone || "").replace(/\D/g, "");
+      if (clean.startsWith("0")) {
+        clean = "58" + clean.substring(1);
+      }
+      return clean;
+    }
+
+    function parseSlotDateTime(isoDate, slotTime) {
+      const [y, m, d] = isoDate.split("-").map(Number);
+      let hours = 9;
+      let minutes = 0;
+
+      const ampmMatch = (slotTime || "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+      const h24Match = (slotTime || "").trim().match(/^(\d{1,2}):(\d{2})$/);
+
+      if (ampmMatch) {
+        hours = parseInt(ampmMatch[1], 10);
+        minutes = parseInt(ampmMatch[2], 10);
+        const period = ampmMatch[3].toUpperCase();
+        if (period === "PM" && hours !== 12) hours += 12;
+        if (period === "AM" && hours === 12) hours = 0;
+      } else if (h24Match) {
+        hours = parseInt(h24Match[1], 10);
+        minutes = parseInt(h24Match[2], 10);
+      }
+
+      const start = new Date(y, m - 1, d, hours, minutes, 0);
+      const end = new Date(start.getTime() + 2 * 60 * 60 * 1000); // Bloque estimado de 2h para calendario
+      return { start, end };
+    }
+
+    function formatICSLocalDate(dateObj) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${dateObj.getFullYear()}${pad(dateObj.getMonth() + 1)}${pad(dateObj.getDate())}T${pad(dateObj.getHours())}${pad(dateObj.getMinutes())}00`;
+    }
+
+    function formatICSUTCDate(dateObj) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${dateObj.getUTCFullYear()}${pad(dateObj.getUTCMonth() + 1)}${pad(dateObj.getUTCDate())}T${pad(dateObj.getUTCHours())}${pad(dateObj.getUTCMinutes())}${pad(dateObj.getUTCSeconds())}Z`;
+    }
+
+    function buildGoogleCalendarUrl(apt, isForManicurist = true) {
+      const { start, end } = parseSlotDateTime(apt.date, apt.timeSlot);
+      const datesParam = `${formatICSLocalDate(start)}/${formatICSLocalDate(end)}`;
+      const title = isForManicurist
+        ? `💅 Cita: ${apt.clientName} - ${apt.serviceName}`
+        : `💅 Cita en Aidaliz Nails Art - ${apt.serviceName}`;
+
+      const detailLines = [
+        `Estudio: Aidaliz Nails Art`,
+        `Servicio: ${apt.serviceName} (Base: ${apt.basePrice}€)`,
+        `Clienta: ${apt.clientName} (${apt.clientPhone})`
+      ];
+      if (apt.hasRemoval) detailLines.push(`• Incluye retiro de material anterior`);
+      if (apt.hasComplexDesign) detailLines.push(`• Diseño complejo / Nail Art a coordinar`);
+      if (apt.notes) detailLines.push(`• Nota: ${apt.notes}`);
+
+      const params = new URLSearchParams({
+        action: "TEMPLATE",
+        text: title,
+        dates: datesParam,
+        details: detailLines.join("\n"),
+        location: "Aidaliz Nails Art"
+      });
+      return `https://calendar.google.com/calendar/render?${params.toString()}`;
+    }
+
+    window.downloadAppointmentICS = function (aptDataOrId, isForManicurist = true) {
+      const apt = typeof aptDataOrId === "string"
+        ? appointmentsList.find((a) => a.id === aptDataOrId)
+        : aptDataOrId;
+
+      if (!apt) {
+        showToast("No se encontraron los datos de la cita.", "error");
+        return;
+      }
+
+      const { start, end } = parseSlotDateTime(apt.date, apt.timeSlot);
+      const dtStart = formatICSLocalDate(start);
+      const dtEnd = formatICSLocalDate(end);
+      const dtStamp = formatICSUTCDate(new Date());
+      const uid = `${apt.id || Date.now()}@aidaliznailsart`;
+
+      const summary = isForManicurist
+        ? `💅 Cita: ${apt.clientName} (${apt.serviceName})`
+        : `💅 Cita en Aidaliz Nails Art - ${apt.serviceName}`;
+
+      const descParts = [
+        `Estudio: Aidaliz Nails Art`,
+        `Servicio: ${apt.serviceName} (Base: ${apt.basePrice}€)`,
+        `Clienta: ${apt.clientName} - Tel: ${apt.clientPhone}`
+      ];
+      if (apt.hasRemoval) descParts.push(`Retiro de material anterior: Sí`);
+      if (apt.hasComplexDesign) descParts.push(`Diseño complejo / Nail Art: Sí`);
+      if (apt.notes) descParts.push(`Notas: ${apt.notes}`);
+
+      const escapedDesc = descParts.join("\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+
+      const icsContent = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Aidaliz Nails Art//Agenda Citas//ES",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "BEGIN:VEVENT",
+        `UID:${uid}`,
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART:${dtStart}`,
+        `DTEND:${dtEnd}`,
+        `SUMMARY:${summary}`,
+        `DESCRIPTION:${escapedDesc}`,
+        "LOCATION:Aidaliz Nails Art",
+        "STATUS:CONFIRMED",
+        "BEGIN:VALARM",
+        "TRIGGER:-PT24H",
+        "ACTION:DISPLAY",
+        `DESCRIPTION:Recordatorio (24h antes): ${summary}`,
+        "END:VALARM",
+        "BEGIN:VALARM",
+        "TRIGGER:-PT5H",
+        "ACTION:DISPLAY",
+        `DESCRIPTION:Recordatorio (5h antes): ${summary}`,
+        "END:VALARM",
+        "END:VEVENT",
+        "END:VCALENDAR"
+      ].join("\r\n");
+
+      const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Cita-Aidaliz-${apt.date}-${apt.clientName.replace(/\s+/g, "_")}.ics`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      showToast("Calendario descargado con alertas 24h y 5h antes.");
+    };
+
     function getTodayISO() {
       const now = new Date();
       return formatDateISO(now);
@@ -1401,6 +1555,8 @@
         extras: [...bookingState.selectedExtras],
         notes: clientNote,
         status: "confirmed",
+        reminderSent: false,
+        reminderType: "",
         createdAt: new Date().toISOString()
       };
 
@@ -1472,6 +1628,15 @@ Quedo atenta para coordinar el diseño. ¡Gracias!`;
 
         const waBtn = document.getElementById("btn-whatsapp-manual");
         waBtn.href = waUrl;
+
+        const clientGcalBtn = document.getElementById("btn-client-gcal");
+        if (clientGcalBtn) {
+          clientGcalBtn.href = buildGoogleCalendarUrl(newAppointment, false);
+        }
+        const clientIcsBtn = document.getElementById("btn-client-ics");
+        if (clientIcsBtn) {
+          clientIcsBtn.onclick = () => window.downloadAppointmentICS(newAppointment, false);
+        }
 
         window.goToStep(4);
         showToast("¡Cita guardada en la nube! Redirigiendo a WhatsApp...");
@@ -1647,14 +1812,16 @@ Quedo atenta para coordinar el diseño. ¡Gracias!`;
             cancelled: '<span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-700">Cancelada</span>'
           };
 
-          let cleanClientPhone = (apt.clientPhone || "").replace(/\D/g, "");
-          if (cleanClientPhone.startsWith("0")) {
-            cleanClientPhone = "58" + cleanClientPhone.substring(1);
-          }
+          const reminderBadge = apt.reminderSent
+            ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-[#6B21A8] inline-flex items-center gap-1">✓ Recordada ${apt.reminderType ? `(${apt.reminderType})` : ""}</span>`
+            : `<span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-nude text-charcoal/55">Sin recordar</span>`;
+
+          const cleanClientPhone = normalizeWhatsAppPhone(apt.clientPhone);
           const replyMsg = encodeURIComponent(
             `¡Hola ${apt.clientName}! ✨ Te escribo de Aidaliz Nails Art respecto a tu cita de ${apt.serviceName} el ${formatReadableDate(apt.date)} a las ${apt.timeSlot}.`
           );
           const clientWaLink = `https://wa.me/${cleanClientPhone}?text=${replyMsg}`;
+          const gcalLink = buildGoogleCalendarUrl(apt, true);
 
           const extraTags = [];
           if (apt.hasRemoval) extraTags.push("Retiro de material anterior");
@@ -1666,16 +1833,18 @@ Quedo atenta para coordinar el diseño. ¡Gracias!`;
             <div class="bg-white rounded-2xl border border-blush/80 p-3.5 shadow-xs space-y-2.5 ${apt.status === "cancelled" ? "opacity-60" : ""}">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="text-xs font-bold bg-charcoal text-cream px-2.5 py-0.5 rounded-lg">${apt.timeSlot}</span>
                     ${statusBadges[apt.status] || ""}
+                    ${apt.status !== "cancelled" ? reminderBadge : ""}
                   </div>
                   <h4 class="font-bold text-sm text-charcoal mt-1.5">${apt.clientName}</h4>
                   <p class="text-xs text-charcoal/70">${apt.serviceName} · <strong>${apt.basePrice}€</strong></p>
                 </div>
                 <a href="${clientWaLink}" target="_blank" rel="noopener noreferrer"
-                  class="p-2.5 rounded-xl bg-[#25D366]/15 text-[#1b9e4b] hover:bg-[#25D366]/25 transition shrink-0" title="Escribir por WhatsApp">
-                  <i data-lucide="message-circle" class="w-4 h-4"></i>
+                  class="px-2.5 py-2 rounded-xl bg-[#25D366]/15 text-[#1b9e4b] hover:bg-[#25D366]/25 transition shrink-0 flex items-center gap-1 text-[11px] font-bold" title="Chat libre por WhatsApp">
+                  <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                  <span>Chat WA</span>
                 </a>
               </div>
 
@@ -1686,6 +1855,38 @@ Quedo atenta para coordinar el diseño. ¡Gracias!`;
               ` : ""}
 
               ${apt.status !== "cancelled" ? `
+                <!-- Recordatorios 1-Clic Clienta (WhatsApp) y Manicurista (Calendario con Alarmas) -->
+                <div class="bg-nude/45 p-2.5 rounded-xl border border-blush/60 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-roseDark">Recordatorios rápidos</span>
+                    <span class="text-[10px] text-charcoal/55">1 clic</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button type="button" onclick="sendClientReminder('${apt.id}', '24h')"
+                      class="py-1.5 px-2 rounded-lg bg-[#25D366] hover:bg-[#20bd5a] text-white text-[11px] font-semibold transition flex items-center justify-center gap-1 shadow-2xs">
+                      <i data-lucide="send" class="w-3 h-3"></i>
+                      <span>Recordar (24h)</span>
+                    </button>
+                    <button type="button" onclick="sendClientReminder('${apt.id}', '5h')"
+                      class="py-1.5 px-2 rounded-lg bg-[#1ea851] hover:bg-[#199346] text-white text-[11px] font-semibold transition flex items-center justify-center gap-1 shadow-2xs">
+                      <i data-lucide="clock" class="w-3 h-3"></i>
+                      <span>Recordar (5h)</span>
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button type="button" onclick="downloadAppointmentICS('${apt.id}', true)"
+                      class="py-1.5 px-2 rounded-lg bg-white hover:bg-cream border border-blush text-charcoal text-[11px] font-semibold transition flex items-center justify-center gap-1">
+                      <i data-lucide="bell-ring" class="w-3 h-3 text-roseDark"></i>
+                      <span>Alarma 24h/5h</span>
+                    </button>
+                    <a href="${gcalLink}" target="_blank" rel="noopener noreferrer"
+                      class="py-1.5 px-2 rounded-lg bg-white hover:bg-cream border border-blush text-charcoal text-[11px] font-semibold transition flex items-center justify-center gap-1">
+                      <i data-lucide="calendar-plus" class="w-3 h-3 text-roseDark"></i>
+                      <span>Google Cal</span>
+                    </a>
+                  </div>
+                </div>
+
                 <div class="flex gap-2 pt-1 border-t border-nude">
                   ${apt.status !== "completed" ? `
                     <button type="button" onclick="updateAppointmentStatus('${apt.id}', 'completed')"
@@ -1705,39 +1906,41 @@ Quedo atenta para coordinar el diseño. ¡Gracias!`;
         .join("");
     }
 
-    window.toggleManualSlotBlock = async function (dateStr, slot) {
+    window.sendClientReminder = async function (aptId, windowType) {
+      const apt = appointmentsList.find((a) => a.id === aptId);
+      if (!apt) return;
+
+      const cleanClientPhone = normalizeWhatsAppPhone(apt.clientPhone);
+      if (cleanClientPhone.length < 8) {
+        showToast("El teléfono de la clienta no tiene un formato válido.", "error");
+        return;
+      }
+
+      const readableDate = formatReadableDate(apt.date);
+      const timeIntro = windowType === "5h"
+        ? `¡Hola *${apt.clientName}*! ✨ Te recordamos que *hoy en unas horas* tienes tu cita en *Aidaliz Nails Art* 💜💅`
+        : `¡Hola *${apt.clientName}*! ✨ Te recordamos tu cita de *mañana* en *Aidaliz Nails Art* 💜💅`;
+
+      const reminderText = `${timeIntro}
+
+📅 *Fecha:* ${readableDate}
+⏰ *Turno:* ${apt.timeSlot}
+💅 *Servicio:* ${apt.serviceName} (Base: ${apt.basePrice}€)
+
+Por favor respóndenos este mensaje para confirmar tu asistencia. ¡Te esperamos! 💕`;
+
+      const waUrl = `https://wa.me/${cleanClientPhone}?text=${encodeURIComponent(reminderText)}`;
+      window.open(waUrl, "_blank", "noopener,noreferrer");
+
       try {
-        const currentBlockedMap = { ...(studioSettings.blockedSlots || {}) };
-        const dayList = [...(currentBlockedMap[dateStr] || [])];
-        const lockId = buildSlotLockId(dateStr, slot);
-        const lockRef = doc(db, "slotLocks", lockId);
-
-        const isCurrentlyBlocked = dayList.includes(slot) || Boolean(slotLocksMap[lockId]);
-
-        if (isCurrentlyBlocked) {
-          currentBlockedMap[dateStr] = dayList.filter((s) => s !== slot);
-          const batch = writeBatch(db);
-          batch.update(SETTINGS_REF, { blockedSlots: currentBlockedMap });
-          batch.delete(lockRef);
-          await batch.commit();
-          showToast(`Turno ${slot} liberado en vivo.`);
-        } else {
-          dayList.push(slot);
-          currentBlockedMap[dateStr] = dayList;
-          const batch = writeBatch(db);
-          batch.update(SETTINGS_REF, { blockedSlots: currentBlockedMap });
-          batch.set(lockRef, {
-            date: dateStr,
-            timeSlot: slot,
-            type: "manual",
-            createdAt: new Date().toISOString()
-          });
-          await batch.commit();
-          showToast(`Turno ${slot} bloqueado manualmente.`);
-        }
+        await updateDoc(doc(db, "appointments", aptId), {
+          reminderSent: true,
+          reminderType: windowType,
+          reminderSentAt: new Date().toISOString()
+        });
+        showToast(`Recordatorio (${windowType}) abierto y marcado en agenda.`);
       } catch (err) {
-        console.error("Error bloqueando/liberando turno:", err);
-        showToast("Error al actualizar el turno en la nube.", "error");
+        console.error("Error marcando recordatorio en Firestore:", err);
       }
     };
 
